@@ -22,11 +22,6 @@ _MAX_NUMBER_TOKENS: int = 30
 class ConstrainedDecoder:
     """Generates JSON function calls using constrained decoding.
 
-    Precomputes token sets at init time so they are reused across
-    multiple prompts. The LLM is only consulted for function name
-    selection and parameter value generation — all JSON structure
-    is forced deterministically.
-
     Attributes:
         model: The loaded LLM instance.
         vm: Vocabulary manager for token lookups.
@@ -44,14 +39,10 @@ class ConstrainedDecoder:
         self.model = model
         self.vm = vm
 
-        # Precompute token sets used during generation
         self._number_tokens: set[int] = vm.get_number_tokens()
         self._safe_string_tokens: set[int] = self._build_safe_string_tokens()
-
-        # Closing quote for string values
         self._quote_id: int | None = vm.get_token_id('"')
 
-        # Terminators that signal end of a number value
         self._number_terminators: set[int] = set()
         for text in [',', '}}', ', ', '}']:
             tid = vm.get_token_id(text)
@@ -60,9 +51,6 @@ class ConstrainedDecoder:
 
     def _build_safe_string_tokens(self) -> set[int]:
         """Build the set of tokens valid inside a JSON string.
-
-        Excludes tokens containing unescaped double quotes,
-        newlines, or carriage returns.
 
         Returns:
             Set of token IDs safe for string content.
@@ -81,9 +69,6 @@ class ConstrainedDecoder:
     ) -> int:
         """Pick the next token constrained to allowed IDs.
 
-        Gets logits from the model, masks everything except allowed
-        tokens to -infinity, then picks the highest scoring one.
-
         Args:
             prompt_ids: The tokenized prompt.
             generated_ids: Tokens generated so far.
@@ -97,14 +82,17 @@ class ConstrainedDecoder:
             self.model.get_logits_from_input_ids(all_ids)
         )
 
-        mask: NDArray[np.floating] = np.full(
-            self.vm.vocab_size, -np.inf, dtype=logits.dtype
-        )
-        for tid in allowed_ids:
-            if tid < len(logits):
-                mask[tid] = logits[tid]
+        allowed = list(allowed_ids)
+        return allowed[np.argmax(logits[allowed])]
 
-        return int(np.argmax(mask))
+        # mask: NDArray[np.floating] = np.full(
+        #     self.vm.vocab_size, -np.inf, dtype=logits.dtype
+        # )
+        # for tid in allowed_ids:
+        #     if tid < len(logits):
+        #         mask[tid] = logits[tid]
+
+        # return int(np.argmax(mask))
 
     def _generate_function_name(
         self,
@@ -113,10 +101,6 @@ class ConstrainedDecoder:
         functions: list[FunctionDefinition],
     ) -> FunctionDefinition:
         """Generate the function name with constrained prefix matching.
-
-        Forces the 'fn' prefix, then lets the LLM choose from tokens
-        that are valid prefixes of known function names. Once only one
-        function remains possible, forces the rest deterministically.
 
         Args:
             prompt_ids: The tokenized prompt.
@@ -128,29 +112,20 @@ class ConstrainedDecoder:
         """
         fn_names = [fn.name for fn in functions]
 
-        # Force the "fn" prefix — all function names start with it
-        fn_token = self.vm.get_token_id('fn')
-        if fn_token is not None:
-            generated_ids.append(fn_token)
-
-        generated_name = "fn"
+        generated_name = ""
 
         while True:
-            # Check if name exactly matches a function
             if generated_name in fn_names:
                 break
 
-            # Check how many functions are still possible
             possible = [
                 n for n in fn_names if n.startswith(generated_name)
             ]
 
             if len(possible) == 0:
-                # No match — shouldn't happen with valid input
                 break
 
             if len(possible) == 1:
-                # Only one option — force the remaining suffix
                 remaining = possible[0][len(generated_name):]
                 if remaining:
                     suffix_ids = self.model.encode(
@@ -160,7 +135,6 @@ class ConstrainedDecoder:
                 generated_name = possible[0]
                 break
 
-            # Multiple possibilities — let the LLM decide
             allowed = self.vm.get_prefix_matching_tokens(
                 generated_name, fn_names
             )
@@ -173,12 +147,10 @@ class ConstrainedDecoder:
             generated_ids.append(token_id)
             generated_name += self.vm.get_token_text(token_id)
 
-        # Return the matching function definition
         for fn in functions:
             if fn.name == generated_name:
                 return fn
 
-        # Fallback: return first function
         return functions[0]
 
     def _generate_number(
@@ -187,10 +159,6 @@ class ConstrainedDecoder:
         generated_ids: list[int],
     ) -> None:
         """Generate a number value using constrained decoding.
-
-        Allows digits, decimal points, and minus signs. Stops when
-        the model prefers a terminator token (comma or closing brace)
-        over any number token.
 
         Args:
             prompt_ids: The tokenized prompt.
@@ -204,7 +172,6 @@ class ConstrainedDecoder:
             )
 
             if token_id in self._number_terminators:
-                # Number is done — don't append the terminator
                 break
 
             generated_ids.append(token_id)
@@ -216,31 +183,56 @@ class ConstrainedDecoder:
     ) -> None:
         """Generate string content using constrained decoding.
 
-        Allows any token that doesn't contain an unescaped quote.
-        Stops when the model picks the closing quote token, which
-        is appended to the generated sequence.
-
         Args:
             prompt_ids: The tokenized prompt.
             generated_ids: Tokens generated so far (modified in place).
         """
-        terminators: set[int] = set()
-        if self._quote_id is not None:
-            terminators.add(self._quote_id)
 
-        allowed = self._safe_string_tokens | terminators
+        allowed = [tid for tid in self.vm.id_to_text]
 
         for _ in range(_MAX_STRING_TOKENS):
             token_id = self._constrained_pick(
                 prompt_ids, generated_ids, allowed
             )
 
-            if token_id in terminators:
-                # Append closing quote and stop
-                generated_ids.append(token_id)
+            if '"' in self.vm.id_to_text[token_id]:
+                text = self.vm.id_to_text[token_id].split('"')
+                ids = self.model.encode(text[0]+'"')[0].tolist()
+                generated_ids.extend(ids)
                 break
             else:
                 generated_ids.append(token_id)
+
+    def _generate_boolean(
+        self,
+        prompt_ids: list[int],
+        generated_ids: list[int],
+    ) -> None:
+        """Generate string content using constrained decoding.
+
+        Args:
+            prompt_ids: The tokenized prompt.
+            generated_ids: Tokens generated so far (modified in place).
+        """
+        valid_bool = ["True", "False"]
+        generated_name = ''
+
+        allowed = self.vm.get_prefix_matching_tokens(
+                generated_name, valid_bool
+            )
+
+        token_id = self._constrained_pick(
+                prompt_ids, generated_ids, allowed
+            )
+
+        text = self.vm.id_to_text[token_id]
+
+        if "True".startswith(text):
+            generated_ids.extend(self.model.encode('"True"')[0].tolist())
+        elif "False".startswith(text):
+            generated_ids.extend(self.model.encode('"False"')[0].tolist())
+        else:
+            generated_ids.extend(self.model.encode('"Error"')[0].tolist())
 
     def decode(
         self,
@@ -248,13 +240,6 @@ class ConstrainedDecoder:
         functions: list[FunctionDefinition],
     ) -> dict[str, object]:
         """Generate a complete JSON function call.
-
-        This is the main entry point. Forces JSON structure tokens
-        deterministically and uses the LLM (with constrained choices)
-        only for the function name and parameter values.
-
-        Generation pattern:
-            {"name": "fn<LLM>...", "parameters": {<key-value pairs>}}
 
         Args:
             prompt_text: The formatted prompt with function descriptions.
@@ -268,47 +253,43 @@ class ConstrainedDecoder:
         )[0].tolist()
         gen: list[int] = []
 
-        # === Force: {"name": " ===
         gen.extend(
             self.model.encode('{"name": "')[0].tolist()
         )
 
-        # === LLM decides: function name ===
         selected_fn = self._generate_function_name(
             prompt_ids, gen, functions
         )
 
-        # === Force: ", "parameters": { ===
         gen.extend(
             self.model.encode('", "parameters": {')[0].tolist()
         )
 
-        # === Generate parameter key-value pairs ===
         params = list(selected_fn.parameters.items())
 
         for i, (key, param_def) in enumerate(params):
-            # Build the key prefix string
             if i == 0:
-                if param_def.type == "string":
+                if param_def.type == "string" or param_def == "boolean":
                     prefix = f'"{key}": "'
                 else:
                     prefix = f'"{key}": '
             else:
-                if param_def.type == "string":
+                if param_def.type == "string" or param_def == "boolean":
                     prefix = f', "{key}": "'
                 else:
                     prefix = f', "{key}": '
 
-            # Force key prefix tokens
             gen.extend(self.model.encode(prefix)[0].tolist())
 
-            # Generate the value
-            if param_def.type == "number":
+            if param_def.type == "number" or param_def.type == "integer":
                 self._generate_number(prompt_ids, gen)
-            else:
+            elif param_def.type == "string":
                 self._generate_string(prompt_ids, gen)
+            elif param_def.type == "boolean":
+                self._generate_boolean(prompt_ids, gen)
+            else:
+                gen.extend(self.model.encode('"unknown"')[0].tolist())
 
-        # === Force: }} ===
         close = self.vm.get_token_id('}}')
         if close is not None:
             gen.append(close)
@@ -317,8 +298,8 @@ class ConstrainedDecoder:
             if brace is not None:
                 gen.extend([brace, brace])
 
-        # Decode and parse the result
         json_text: str = self.model.decode(gen)
+        print(json_text)
         return _parse_result(json_text, selected_fn)
 
 
@@ -328,14 +309,11 @@ def _parse_result(
 ) -> dict[str, object]:
     """Parse generated JSON into a result dictionary.
 
-    Uses json.loads to extract parameter values, then casts
-    them to the types declared in the function definition.
-
     Args:
         json_text: The decoded JSON string from the model.
         selected_fn: The function that was selected.
 
-    Returns:
+    Returns:generated_ids.append(token_id[:token_id.find ]
         Dictionary with 'name' and 'parameters' keys.
     """
     result: dict[str, object] = {
@@ -354,6 +332,10 @@ def _parse_result(
                     value = raw_params[key]
                     if param_def.type == "number":
                         typed_params[key] = float(value)
+                    elif param_def.type == "integer":
+                        typed_params[key] = int(value)
+                    elif param_def.type == "boolean":
+                        typed_params[key] = value == "True"
                     else:
                         typed_params[key] = str(value)
 

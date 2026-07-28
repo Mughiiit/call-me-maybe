@@ -43,7 +43,7 @@ def main() -> None:
     digit_tokens = {tid: txt for tid, txt in id_to_text.items()
                     if txt and all(c in '0123456789' for c in txt)}
     print(f"  Pure digit tokens: {len(digit_tokens)}")
-    for tid, txt in list(digit_tokens.items())[:8]:
+    for tid, txt in list(digit_tokens.items()):
         print(f"    {tid}: {txt!r}")
 
     # Tokens containing "fn"
@@ -68,12 +68,14 @@ def main() -> None:
 
     generated: list[int] = []
     print("  Generated: ", end="")
-    for _ in range(60):
+    counter = 0
+    for _ in range(62):
         logits = model.get_logits_from_input_ids(input_ids + generated)
         next_id = int(np.argmax(logits))
         generated.append(next_id)
         print(model.decode([next_id]), end="", flush=True)
     print("\n")
+
 
     # === Experiment 5: First constrained step! ===
     print("=== Experiment 5: first constrained decode ===")

@@ -5,13 +5,8 @@ for determining which tokens are valid at each generation step.
 """
 
 import json
-from pathlib import Path
 
 
-# Byte-to-unicode mapping used by GPT-2 / Qwen style tokenizers.
-# Whitespace and control characters are replaced with printable
-# Unicode characters so they can be stored cleanly in JSON.
-# We need to reverse this to get the real text each token produces.
 BYTE_TO_UNICODE_OVERRIDES: dict[str, str] = {
     "\u0120": " ",    # Ġ → space
     "\u010a": "\n",   # Ċ → newline
@@ -61,21 +56,15 @@ class VocabManager:
 
         self.vocab_size: int = len(raw_vocab)
 
-        # Build bidirectional mappings with decoded text
         self.id_to_text: dict[int, str] = {}
         self.text_to_id: dict[str, int] = {}
 
         for raw_text, token_id in raw_vocab.items():
             decoded = _decode_vocab_text(raw_text)
             self.id_to_text[token_id] = decoded
-            # If multiple raw texts decode to the same string,
-            # keep the first one (rare edge case)
             if decoded not in self.text_to_id:
                 self.text_to_id[decoded] = token_id
 
-        # Pre-compute commonly needed token sets for speed.
-        # These are called at every generation step, so caching
-        # them avoids scanning 151k tokens each time.
         self._digit_tokens: set[int] = set()
         self._number_tokens: set[int] = set()
 
@@ -115,19 +104,7 @@ class VocabManager:
         valid_targets: list[str],
     ) -> set[int]:
         """Find all tokens that continue toward at least one valid target.
-
-        This is the core method for constrained decoding. Given what
-        has been generated so far and a list of valid complete strings,
-        returns all token IDs whose text, when appended to generated_so_far,
-        produces a string that is still a prefix of at least one target.
-
         Also includes tokens that would exactly complete a target.
-
-        Example:
-            generated_so_far = "fn"
-            valid_targets = ["fn_add_numbers", "fn_greet", "fn_reverse_string"]
-            → returns tokens for "_add", "_g", "_reverse", "_get", "_sub"
-              (and any other token that is a prefix of the remaining part)
 
         Args:
             generated_so_far: The text generated so far for this segment.
@@ -145,16 +122,9 @@ class VocabManager:
             candidate = generated_so_far + text
 
             for target in valid_targets:
-                # Case 1: candidate is a prefix of a target
-                # (we're still building toward it)
                 if target.startswith(candidate):
                     valid_ids.add(tid)
                     break
-                # Case 2: candidate exactly matches a target
-                # (we've completed it — same as case 1 but explicit)
-                # Case 3: candidate overshoots but starts correctly
-                # e.g., token "umbers}" when we only need "umbers"
-                # → skip this, it would break the structure
                 if candidate == target:
                     valid_ids.add(tid)
                     break

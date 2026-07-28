@@ -14,9 +14,14 @@ Options:
 
 import argparse
 import sys
+import time
 from typing import Any
 
-from llm_sdk import Small_LLM_Model
+try:
+    from llm_sdk import Small_LLM_Model
+except KeyboardInterrupt:
+    print("keyboard interupt detected")
+    sys.exit(0)
 from src.constrained_decoder import ConstrainedDecoder
 from src.io_handler import load_json, save_json
 from src.models import (
@@ -63,16 +68,27 @@ def main() -> None:
     """Run the constrained decoding pipeline."""
     args = parse_args()
 
-    # Load input files
     raw_functions = load_json(args.functions_definition)
     raw_prompts = load_json(args.input)
 
-    # Parse into pydantic models
     try:
         functions = [FunctionDefinition(**f) for f in raw_functions]
     except Exception as e:
         print(f"Error: Invalid function definitions: {e}")
         sys.exit(1)
+
+    fn_unknown = {
+        "name": "fn_unknown",
+        "description": "Fallback for requests that cannot be resolved: "
+        "an empty or unclear request, "
+        "or one that matches no other function or lacks a required value.",
+        "parameters": {},
+        "returns": {
+            "type": "string"
+            }
+        }
+
+    functions.insert(0, FunctionDefinition(**fn_unknown))
 
     try:
         prompts = [PromptEntry(**p) for p in raw_prompts]
@@ -80,20 +96,18 @@ def main() -> None:
         print(f"Error: Invalid prompt entries: {e}")
         sys.exit(1)
 
-    # Initialize model and decoder
-    print("Loading model...")
+    print("\nLoading model...\n")
     model = Small_LLM_Model()
-    print("Model loaded.")
+    print("\nModel loaded.")
 
     vocab_path = model.get_path_to_vocab_file()
     vm = VocabManager(vocab_path)
     decoder = ConstrainedDecoder(model, vm)
 
-    # Process each prompt
     results: list[dict[str, Any]] = []
 
     for i, entry in enumerate(prompts):
-        print(f"Processing [{i + 1}/{len(prompts)}]: {entry.prompt}")
+        print(f"\n~ Processing [{i + 1}/{len(prompts)}]: {entry.prompt}")
 
         prompt_text = build_prompt(entry.prompt, functions)
 
@@ -108,7 +122,6 @@ def main() -> None:
             print(f"  → {result.name}")
         except Exception as e:
             print(f"  Error: {e}")
-            # Add a fallback result so output count matches input
             fallback = FunctionCallResult(
                 prompt=entry.prompt,
                 name="error",
@@ -116,10 +129,17 @@ def main() -> None:
             )
             results.append(fallback.model_dump())
 
-    # Save results
     save_json(results, args.output)
     print(f"\nResults saved to {args.output}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        start_time = time.perf_counter()
+        main()
+        end_time = time.perf_counter()
+        execution_time = end_time - start_time
+        print(f"Process finished in {execution_time/60:.4f} seconds")
+    except KeyboardInterrupt:
+        print("keyboard interupt detected")
+        sys.exit(0)
