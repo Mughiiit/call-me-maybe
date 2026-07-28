@@ -1,3 +1,10 @@
+"""Pydantic schemas for the function calling pipeline.
+
+Every JSON document the program reads or writes passes through one of
+these models, so a malformed input file is rejected with a clear
+validation error instead of failing somewhere deeper in the decoder.
+"""
+
 from typing import Any
 from pydantic import BaseModel
 
@@ -24,7 +31,7 @@ class PromptEntry(BaseModel):
 
 
 class FunctionCallResult(BaseModel):
-    """The output for a single prompt"""
+    """One entry of the output file: the call chosen for a prompt."""
 
     prompt: str
     name: str

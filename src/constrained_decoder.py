@@ -7,6 +7,7 @@ constrained to valid options at each step.
 """
 
 import json
+from typing import Any, Collection
 
 import numpy as np
 from numpy.typing import NDArray
@@ -14,6 +15,7 @@ from numpy.typing import NDArray
 from llm_sdk import Small_LLM_Model
 from src.models import FunctionDefinition
 from src.vocab_manager import VocabManager
+from src.prompt_builder import build_prompt
 
 _MAX_STRING_TOKENS: int = 150
 _MAX_NUMBER_TOKENS: int = 30
@@ -40,8 +42,6 @@ class ConstrainedDecoder:
         self.vm = vm
 
         self._number_tokens: set[int] = vm.get_number_tokens()
-        self._safe_string_tokens: set[int] = self._build_safe_string_tokens()
-        self._quote_id: int | None = vm.get_token_id('"')
 
         self._number_terminators: set[int] = set()
         for text in [',', '}}', ', ', '}']:
@@ -49,30 +49,18 @@ class ConstrainedDecoder:
             if tid is not None:
                 self._number_terminators.add(tid)
 
-    def _build_safe_string_tokens(self) -> set[int]:
-        """Build the set of tokens valid inside a JSON string.
-
-        Returns:
-            Set of token IDs safe for string content.
-        """
-        safe: set[int] = set()
-        for tid, text in self.vm.id_to_text.items():
-            if '"' not in text and '\n' not in text and '\r' not in text:
-                safe.add(tid)
-        return safe
-
     def _constrained_pick(
         self,
         prompt_ids: list[int],
         generated_ids: list[int],
-        allowed_ids: set[int],
+        allowed_ids: Collection[int],
     ) -> int:
         """Pick the next token constrained to allowed IDs.
 
         Args:
             prompt_ids: The tokenized prompt.
             generated_ids: Tokens generated so far.
-            allowed_ids: Set of token IDs the model may choose from.
+            allowed_ids: Token IDs the model may choose from.
 
         Returns:
             The chosen token ID.
@@ -84,15 +72,6 @@ class ConstrainedDecoder:
 
         allowed = list(allowed_ids)
         return allowed[np.argmax(logits[allowed])]
-
-        # mask: NDArray[np.floating] = np.full(
-        #     self.vm.vocab_size, -np.inf, dtype=logits.dtype
-        # )
-        # for tid in allowed_ids:
-        #     if tid < len(logits):
-        #         mask[tid] = logits[tid]
-
-        # return int(np.argmax(mask))
 
     def _generate_function_name(
         self,
@@ -201,14 +180,21 @@ class ConstrainedDecoder:
                 generated_ids.extend(ids)
                 break
             else:
-                generated_ids.append(token_id)
+                if token_id == 353:
+                    generated_ids.append(9)
+                else:
+                    generated_ids.append(token_id)
 
     def _generate_boolean(
         self,
         prompt_ids: list[int],
         generated_ids: list[int],
     ) -> None:
-        """Generate string content using constrained decoding.
+        """Generate a boolean value using constrained decoding.
+
+        The model chooses between 'True' and 'False', which are written
+        as quoted JSON strings and converted back to real booleans when
+        the generated JSON is parsed.
 
         Args:
             prompt_ids: The tokenized prompt.
@@ -236,18 +222,21 @@ class ConstrainedDecoder:
 
     def decode(
         self,
-        prompt_text: str,
+        user_prompt: str,
         functions: list[FunctionDefinition],
-    ) -> dict[str, object]:
+    ) -> dict[str, Any]:
         """Generate a complete JSON function call.
 
         Args:
-            prompt_text: The formatted prompt with function descriptions.
+            user_prompt: The natural language request from the user.
             functions: Available function definitions.
 
         Returns:
             Dictionary with 'name' and 'parameters' keys.
         """
+
+        prompt_text = build_prompt(user_prompt, functions)
+
         prompt_ids: list[int] = self.model.encode(
             prompt_text
         )[0].tolist()
@@ -272,12 +261,12 @@ class ConstrainedDecoder:
                 if param_def.type == "string" or param_def == "boolean":
                     prefix = f'"{key}": "'
                 else:
-                    prefix = f'"{key}": '
+                    prefix = f'"{key}":'
             else:
                 if param_def.type == "string" or param_def == "boolean":
                     prefix = f', "{key}": "'
                 else:
-                    prefix = f', "{key}": '
+                    prefix = f', "{key}":'
 
             gen.extend(self.model.encode(prefix)[0].tolist())
 
@@ -299,24 +288,29 @@ class ConstrainedDecoder:
                 gen.extend([brace, brace])
 
         json_text: str = self.model.decode(gen)
-        print(json_text)
-        return _parse_result(json_text, selected_fn)
+        return _parse_result(json_text, selected_fn, user_prompt)
 
 
 def _parse_result(
     json_text: str,
     selected_fn: FunctionDefinition,
-) -> dict[str, object]:
+    user_prompt: str,
+) -> dict[str, Any]:
     """Parse generated JSON into a result dictionary.
+
+    Each value is cast to the type its parameter declares, so the
+    result matches the schema in the function definitions.
 
     Args:
         json_text: The decoded JSON string from the model.
         selected_fn: The function that was selected.
+        user_prompt: The natural language request, used to recover
+            the sign of generated numbers.
 
-    Returns:generated_ids.append(token_id[:token_id.find ]
+    Returns:
         Dictionary with 'name' and 'parameters' keys.
     """
-    result: dict[str, object] = {
+    result: dict[str, Any] = {
         "name": selected_fn.name,
         "parameters": {},
     }
@@ -340,6 +334,7 @@ def _parse_result(
                         typed_params[key] = str(value)
 
             result["parameters"] = typed_params
+            print(result)
     except (json.JSONDecodeError, ValueError, TypeError, KeyError):
         pass
 

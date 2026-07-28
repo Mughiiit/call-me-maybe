@@ -1,0 +1,13 @@
+[flake8]
+# Only our own code is linted: .venv holds third-party packages, and
+# llm_sdk/ and moulinette/ are provided as-is and must not be edited.
+exclude =
+    .venv,
+    .git,
+    .mypy_cache,
+    __pycache__,
+    llm_sdk,
+    moulinette,
+    build,
+    dist
+max-line-length = 79

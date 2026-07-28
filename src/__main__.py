@@ -19,9 +19,10 @@ from typing import Any
 
 try:
     from llm_sdk import Small_LLM_Model
-except KeyboardInterrupt:
-    print("keyboard interupt detected")
-    sys.exit(0)
+except ImportError as import_error:
+    print(f"Error: Could not import llm_sdk: {import_error}")
+    print("Run 'uv sync' to install the project dependencies.")
+    sys.exit(1)
 from src.constrained_decoder import ConstrainedDecoder
 from src.io_handler import load_json, save_json
 from src.models import (
@@ -29,7 +30,6 @@ from src.models import (
     FunctionDefinition,
     PromptEntry,
 )
-from src.prompt_builder import build_prompt
 from src.vocab_manager import VocabManager
 
 _DEFAULT_FUNCTIONS = "data/input/functions_definition.json"
@@ -77,7 +77,7 @@ def main() -> None:
         print(f"Error: Invalid function definitions: {e}")
         sys.exit(1)
 
-    fn_unknown = {
+    fn_unknown: dict[str, Any] = {
         "name": "fn_unknown",
         "description": "Fallback for requests that cannot be resolved: "
         "an empty or unclear request, "
@@ -97,11 +97,16 @@ def main() -> None:
         sys.exit(1)
 
     print("\nLoading model...\n")
-    model = Small_LLM_Model()
-    print("\nModel loaded.")
+    try:
+        model = Small_LLM_Model()
+        print("\nModel loaded.")
+        vocab_path = model.get_path_to_vocab_file()
+        vm = VocabManager(vocab_path)
+    except Exception as e:
+        print(f"Error: Could not load the model or its vocabulary: {e}")
+        print("Check the network connection and the space left in HF_HOME.")
+        sys.exit(1)
 
-    vocab_path = model.get_path_to_vocab_file()
-    vm = VocabManager(vocab_path)
     decoder = ConstrainedDecoder(model, vm)
 
     results: list[dict[str, Any]] = []
@@ -109,10 +114,8 @@ def main() -> None:
     for i, entry in enumerate(prompts):
         print(f"\n~ Processing [{i + 1}/{len(prompts)}]: {entry.prompt}")
 
-        prompt_text = build_prompt(entry.prompt, functions)
-
         try:
-            raw_result = decoder.decode(prompt_text, functions)
+            raw_result = decoder.decode(entry.prompt, functions)
             result = FunctionCallResult(
                 prompt=entry.prompt,
                 name=str(raw_result["name"]),
@@ -139,7 +142,7 @@ if __name__ == "__main__":
         main()
         end_time = time.perf_counter()
         execution_time = end_time - start_time
-        print(f"Process finished in {execution_time/60:.4f} seconds")
+        print(f"Process finished in {execution_time/60:.4f} minutes")
     except KeyboardInterrupt:
         print("keyboard interupt detected")
         sys.exit(0)

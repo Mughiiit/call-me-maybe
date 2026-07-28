@@ -1,0 +1,49 @@
+# --- Python artifacts -------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+build/
+dist/
+
+# --- Virtual environments ---------------------------------------------
+.venv/
+venv/
+env/
+ENV/
+
+# --- Tool caches ------------------------------------------------------
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.dmypy.json
+.coverage
+htmlcov/
+.cache/
+.uv-cache/
+
+# --- Generated output -------------------------------------------------
+# The subject requires the output directory to be produced during the
+# evaluation, not shipped with the repository. data/input/ IS tracked.
+# data/output/
+# Written by `moulinette prepare_exercises`: expected answers.
+# data/correction/
+
+# --- Provided material, not part of the submission --------------------
+# The moulinette is handed to the evaluator separately and contains the
+# private grading functions and their expected results.
+# moulinette/
+# Subject, evaluation sheet and the original attachment archives.
+# *.pdf
+# *.zip
+
+# --- Local tooling and editor / OS noise ------------------------------
+.claude/
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

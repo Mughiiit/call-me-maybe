@@ -68,6 +68,8 @@ class VocabManager:
         self._digit_tokens: set[int] = set()
         self._number_tokens: set[int] = set()
 
+        self._digit_tokens.add(self.text_to_id['-'])
+        self._digit_tokens.add(self.text_to_id['.'])
         for tid, text in self.id_to_text.items():
             if text and all(c in "0123456789" for c in text):
                 self._digit_tokens.add(tid)

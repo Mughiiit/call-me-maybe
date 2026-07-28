@@ -1,11 +1,16 @@
 """Prompt builder for constrained decoding.
 
-Constructs a short completion-style prompt that lets the LLM pick one
-function and extract its parameter values from a natural language
-request.
+Constructs a chat-formatted prompt that lets the LLM pick one function
+and extract its parameter values from a natural language request.
+
+The prompt uses the Qwen chat template because the SDK model is
+instruct-tuned: the same rules written as a plain completion prompt
+score markedly worse at picking the fallback function. Thinking is
+disabled with an empty '<think>' block so the assistant turn starts
+directly on the JSON call.
 
 The decoder appends '{"name": "' right after this text, so the prompt
-ends just before the JSON call, on a fresh line.
+ends exactly where the JSON begins.
 """
 
 from src.models import FunctionDefinition
@@ -35,36 +40,28 @@ def build_prompt(
     """Build a prompt for the LLM to guide function selection.
 
     Args:
-        user_query: The natural language request from the user. May be
-            empty, in which case the model is expected to answer with
-            the fallback function.
+        user_query: The natural language request from the user.
         functions: Available function definitions to choose from.
 
     Returns:
         A formatted prompt string ready for tokenization.
     """
-    lines: list[str] = [
-        "Role: you are a perfect function calling assistant"
-        " that prioritizes accuracy"
-        "Instruction: from the allowed functions definitions "
-        "choose the correct function name that PERFECTLY "
-        "matches the user request. If no function definition matches the "
-        "request semantic intent (e.g. if the user asks for addition but "
-        "no function that handles addition is listed, """
-        "you MUST choose 'fn_unknown'). "
-        "Provide the necessary"
-        " Answer in JSON format"
-        "Allowed Functions Definitions:",
-    ]
+    signatures = "\n".join(
+        f"- {_format_signature(fn)}: {fn.description}" for fn in functions
+    )
 
-    for fn in functions:
-        lines.append(f"- {_format_signature(fn)}: {fn.description}")
-
-    lines.extend([
-        f"User request: {user_query}",
-        # Trailing empty line: the decoder appends '{"name": "' after
-        # this text, so the JSON must start on a fresh line.
-        "",
-    ])
-
-    return "\n".join(lines)
+    return (
+        "<|im_start|>system\n"
+        f"Functions:\n{signatures}\n"
+        "Reply with one JSON call.\n"
+        "1. Pick the function whose description does exactly what is "
+        "asked.\n"
+        f"2. Call {_UNKNOWN_FUNCTION} if none does, or if the request does "
+        "not supply every argument that function needs.\n"
+        "3. Write regexes with character classes such as [0-9], never "
+        "backslash escapes.<|im_end|>\n"
+        f"<|im_start|>user\n{user_query}<|im_end|>\n"
+        # Empty think block: the decoder appends '{"name": "' after this
+        # text, so the JSON call starts here.
+        "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    )
