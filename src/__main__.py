@@ -100,6 +100,7 @@ def main() -> None:
     try:
         model = Small_LLM_Model()
         print("\nModel loaded.")
+
         vocab_path = model.get_path_to_vocab_file()
         vm = VocabManager(vocab_path)
     except Exception as e:

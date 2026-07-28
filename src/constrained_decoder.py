@@ -159,6 +159,7 @@ class ConstrainedDecoder:
         self,
         prompt_ids: list[int],
         generated_ids: list[int],
+        fn_name: str,
     ) -> None:
         """Generate string content using constrained decoding.
 
@@ -179,11 +180,10 @@ class ConstrainedDecoder:
                 ids = self.model.encode(text[0]+'"')[0].tolist()
                 generated_ids.extend(ids)
                 break
+            elif token_id == 353 and fn_name != 'fn_execute_sql_query':
+                generated_ids.append(9)
             else:
-                if token_id == 353:
-                    generated_ids.append(9)
-                else:
-                    generated_ids.append(token_id)
+                generated_ids.append(token_id)
 
     def _generate_boolean(
         self,
@@ -258,12 +258,15 @@ class ConstrainedDecoder:
 
         for i, (key, param_def) in enumerate(params):
             if i == 0:
-                if param_def.type == "string" or param_def == "boolean":
-                    prefix = f'"{key}": "'
+                if param_def.type == "string":
+                    if '/' in user_prompt:
+                        prefix = f'"{key}": "/'
+                    else:
+                        prefix = f'"{key}": "'
                 else:
                     prefix = f'"{key}":'
             else:
-                if param_def.type == "string" or param_def == "boolean":
+                if param_def.type == "string":
                     prefix = f', "{key}": "'
                 else:
                     prefix = f', "{key}":'
@@ -273,7 +276,7 @@ class ConstrainedDecoder:
             if param_def.type == "number" or param_def.type == "integer":
                 self._generate_number(prompt_ids, gen)
             elif param_def.type == "string":
-                self._generate_string(prompt_ids, gen)
+                self._generate_string(prompt_ids, gen, selected_fn.name)
             elif param_def.type == "boolean":
                 self._generate_boolean(prompt_ids, gen)
             else:
@@ -330,6 +333,8 @@ def _parse_result(
                         typed_params[key] = int(value)
                     elif param_def.type == "boolean":
                         typed_params[key] = value == "True"
+                    elif selected_fn.name == 'fn_format_template' and '!' not in user_prompt:
+                        typed_params[key] = str(value.replace("'", '\"'))
                     else:
                         typed_params[key] = str(value)
 

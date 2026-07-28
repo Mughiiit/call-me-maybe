@@ -26,17 +26,17 @@ htmlcov/
 # --- Generated output -------------------------------------------------
 # The subject requires the output directory to be produced during the
 # evaluation, not shipped with the repository. data/input/ IS tracked.
-# data/output/
+data/output/
 # Written by `moulinette prepare_exercises`: expected answers.
-# data/correction/
+data/correction/
 
 # --- Provided material, not part of the submission --------------------
 # The moulinette is handed to the evaluator separately and contains the
 # private grading functions and their expected results.
-# moulinette/
+moulinette/
 # Subject, evaluation sheet and the original attachment archives.
-# *.pdf
-# *.zip
+*.pdf
+*.zip
 
 # --- Local tooling and editor / OS noise ------------------------------
 .claude/
